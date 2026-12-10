@@ -5,9 +5,18 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
-import { sansAccents, type FichierSeries, type LigneDiversite, type LigneEcart, type Metadata } from "@/lib/prenoms-commun";
+import {
+  sansAccents,
+  type CycleDeVie,
+  type FichierSeries,
+  type LigneDiversite,
+  type LigneEcart,
+  type Metadata,
+  type ResumeCycles,
+  type Survie,
+} from "@/lib/prenoms-commun";
 
-export type { FichierSeries, LigneDiversite, LigneEcart, Metadata };
+export type { CycleDeVie, FichierSeries, LigneDiversite, LigneEcart, Metadata, ResumeCycles, Survie };
 
 const DOSSIER = join(process.cwd(), "public", "data", "prenoms");
 
@@ -25,6 +34,24 @@ export function lireEcartRegions(): LigneEcart[] {
 
 export function lireMetadata(): Metadata {
   return lire<Metadata>("metadata.json");
+}
+
+/**
+ * cycles_de_vie.json : le fichier est stocké en colonnes + lignes pour peser
+ * trois fois moins ; on le rend ici sous forme d'objets, et son résumé tel quel.
+ */
+export function lireCyclesDeVie(): { cycles: CycleDeVie[]; resume: ResumeCycles } {
+  const brut = lire<{ colonnes: (keyof CycleDeVie)[]; prenoms: unknown[][]; resume: ResumeCycles }>(
+    "cycles_de_vie.json",
+  );
+  const cycles = brut.prenoms.map(
+    (ligne) => Object.fromEntries(brut.colonnes.map((colonne, i) => [colonne, ligne[i]])) as CycleDeVie,
+  );
+  return { cycles, resume: brut.resume };
+}
+
+export function lireSurvie(): Survie {
+  return lire<Survie>("survie_apres_le_pic.json");
 }
 
 export function compterFichiersSeries(): number {

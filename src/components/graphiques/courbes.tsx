@@ -43,6 +43,10 @@ type Props = {
   pasAnnees?: number;
   /** Haut de l'échelle imposé (ex. 1 pour une part) : plusieurs graphiques se comparent alors à vue. */
   yMax?: number;
+  /** Ce que compte l'axe horizontal, quand ce ne sont pas des années (ex. « Années depuis le pic »). */
+  libelleX?: string;
+  /** Unité ajoutée à la valeur de l'axe horizontal dans l'infobulle et le tableau (ex. « ans »). */
+  uniteX?: string;
 };
 
 const LARGEUR_INITIALE = 720;
@@ -96,6 +100,8 @@ export function Courbes({
   tableau = true,
   pasAnnees = 25,
   yMax: yMaxImpose,
+  libelleX = "Année",
+  uniteX,
 }: Props) {
   const conteneur = useRef<HTMLDivElement>(null);
   const svg = useRef<SVGSVGElement>(null);
@@ -439,7 +445,7 @@ export function Courbes({
             fill="transparent"
             tabIndex={0}
             role="slider"
-            aria-label="Année (flèches gauche et droite, Maj : par 10 ans)"
+            aria-label={`${libelleX} (flèches gauche et droite, Maj : par 10 ans)`}
             aria-valuemin={xMin}
             aria-valuemax={Math.floor(limite)}
             aria-valuenow={survol ?? Math.floor(limite)}
@@ -464,7 +470,7 @@ export function Courbes({
               transform: bulleAGauche ? "translateX(calc(-100% - 12px))" : "translateX(12px)",
             }}
           >
-            <p className="mb-1 text-encre-3">{survol}</p>
+            <p className="mb-1 text-encre-3">{uniteX ? `${survol} ${uniteX}` : survol}</p>
             <ul className="space-y-0.5">
               {series.map((s, i) => {
                 const v = valeurs[i].get(survol);
@@ -482,13 +488,21 @@ export function Courbes({
         )}
       </div>
 
-      {tableau && <TableauSeries series={series} format={format} />}
+      {tableau && <TableauSeries series={series} format={format} libelleX={libelleX} />}
     </div>
   );
 }
 
 /** Vue tableau d'une série annuelle : chaque valeur lisible sans survol. */
-export function TableauSeries({ series, format }: { series: SerieCourbe[]; format: Props["format"] }) {
+export function TableauSeries({
+  series,
+  format,
+  libelleX = "Année",
+}: {
+  series: SerieCourbe[];
+  format: Props["format"];
+  libelleX?: string;
+}) {
   const fmt = formateur(format);
   const annees = series.flatMap((s) => s.points.map(([a]) => a));
   const xMin = Math.min(...annees);
@@ -502,7 +516,7 @@ export function TableauSeries({ series, format }: { series: SerieCourbe[]; forma
         <table className="tableau">
           <thead className="sticky top-0 bg-fond">
             <tr>
-              <th scope="col">Année</th>
+              <th scope="col">{libelleX}</th>
               {series.map((s) => (
                 <th key={s.id} scope="col" className="num">
                   {s.label}

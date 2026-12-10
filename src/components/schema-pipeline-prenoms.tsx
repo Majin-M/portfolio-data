@@ -14,32 +14,62 @@ const PAS_COUCHE = 380; // ms entre deux couches
 export function SchemaPipelinePrenoms({ durees, fichiersSeries }: { durees: Record<string, number>; fichiersSeries: number }) {
   const duree = (modele: string) => (modele in durees ? `${decimal(durees[modele], 2)} s` : "n/d");
 
+  // Les marts sont empilés dans l'ordre de leurs dépendances : chaque flèche
+  // verticale relie alors deux boîtes voisines, sans traverser les autres.
+  const mart = (rang: number) => 36 + rang * 88;
+
   const noeuds: Noeud[] = [
-    { id: "source", x: 0, y: 124, l: 160, couche: 0, titre: "INSEE", detail: "prenoms-2025.parquet" },
-    { id: "raw", x: 196, y: 124, l: 132, couche: 1, titre: "raw.prenoms", detail: "table · ingest.py" },
-    { id: "stg", x: 364, y: 124, l: 176, couche: 2, titre: "stg_insee__prenoms", detail: `vue · ${duree("stg_insee__prenoms")}` },
+    { id: "source", x: 0, y: mart(2), l: 160, couche: 0, titre: "INSEE", detail: "prenoms-2025.parquet" },
+    { id: "raw", x: 196, y: mart(2), l: 132, couche: 1, titre: "raw.prenoms", detail: "table · ingest.py" },
     {
-      id: "serie",
-      x: 580,
-      y: 36,
-      l: 256,
-      couche: 3,
-      titre: "mart_prenoms_serie_nationale",
-      detail: `table · ${duree("mart_prenoms_serie_nationale")}`,
+      id: "stg",
+      x: 364,
+      y: mart(2),
+      l: 176,
+      couche: 2,
+      titre: "stg_insee__prenoms",
+      detail: `vue · ${duree("stg_insee__prenoms")}`,
     },
     {
       id: "diversite",
       x: 580,
-      y: 124,
+      y: mart(0),
       l: 256,
       couche: 3,
       titre: "mart_diversite_prenoms_par_annee",
       detail: `table · ${duree("mart_diversite_prenoms_par_annee")}`,
     },
     {
+      id: "serie",
+      x: 580,
+      y: mart(1),
+      l: 256,
+      couche: 3,
+      titre: "mart_prenoms_serie_nationale",
+      detail: `table · ${duree("mart_prenoms_serie_nationale")}`,
+    },
+    {
+      id: "cycles",
+      x: 580,
+      y: mart(2),
+      l: 256,
+      couche: 3,
+      titre: "mart_cycles_de_vie_prenoms",
+      detail: `table · ${duree("mart_cycles_de_vie_prenoms")}`,
+    },
+    {
+      id: "survie",
+      x: 580,
+      y: mart(3),
+      l: 256,
+      couche: 3,
+      titre: "mart_survie_prenoms_apres_le_pic",
+      detail: `table · ${duree("mart_survie_prenoms_apres_le_pic")}`,
+    },
+    {
       id: "ecart",
       x: 580,
-      y: 212,
+      y: mart(4),
       l: 256,
       couche: 3,
       titre: "mart_ecart_regions_france",
@@ -48,11 +78,11 @@ export function SchemaPipelinePrenoms({ durees, fichiersSeries }: { durees: Reco
     {
       id: "export",
       x: 876,
-      y: 124,
+      y: mart(2),
       l: 144,
       couche: 4,
       titre: "export.py",
-      detail: `${fichiersSeries + 3} fichiers JSON`,
+      detail: `${fichiersSeries + 5} fichiers JSON`,
       accent: true,
     },
   ];
@@ -68,6 +98,15 @@ export function SchemaPipelinePrenoms({ durees, fichiersSeries }: { durees: Reco
     return { d: `M${x1},${y1} C${m},${y1} ${m},${y2} ${x2},${y2}`, couche: a.couche };
   };
 
+  // Liaison verticale entre deux marts voisins, de bas en haut ou de haut en bas.
+  const vertical = (a: Noeud, b: Noeud, decalage: number) => {
+    const monte = b.y < a.y;
+    return {
+      d: `M${a.x + decalage},${monte ? a.y : a.y + H} L${b.x + decalage},${monte ? b.y + H + 6 : b.y - 6}`,
+      couche: 3,
+    };
+  };
+
   const liens = [
     lien(n.source, n.raw),
     lien(n.raw, n.stg),
@@ -75,9 +114,14 @@ export function SchemaPipelinePrenoms({ durees, fichiersSeries }: { durees: Reco
     lien(n.stg, n.ecart),
     lien(n.serie, n.export),
     lien(n.diversite, n.export),
+    lien(n.cycles, n.export),
+    lien(n.survie, n.export),
     lien(n.ecart, n.export),
-    // mart_diversite est calculé à partir de la série nationale : liaison verticale.
-    { d: `M${n.serie.x + 40},${n.serie.y + H} L${n.diversite.x + 40},${n.diversite.y - 6}`, couche: 3 },
+    // Diversité et cycles de vie sont calculés sur la série nationale,
+    // la survie sur les cycles de vie.
+    vertical(n.serie, n.diversite, 40),
+    vertical(n.serie, n.cycles, 40),
+    vertical(n.cycles, n.survie, 40),
   ];
 
   const couches = [
@@ -92,10 +136,10 @@ export function SchemaPipelinePrenoms({ durees, fichiersSeries }: { durees: Reco
   return (
     <Declencheur mode="dessin" className="overflow-x-auto">
       <svg
-        viewBox="0 0 1020 280"
+        viewBox="0 0 1020 456"
         className="block h-auto w-full min-w-[760px] font-donnees"
         role="img"
-        aria-label="Graphe du pipeline : fichier INSEE, table raw, vue de staging, trois marts, export JSON"
+        aria-label="Graphe du pipeline : fichier INSEE, table raw, vue de staging, cinq marts, export JSON"
       >
         <defs>
           <marker id="fleche-prenoms" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto">

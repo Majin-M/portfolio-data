@@ -7,10 +7,19 @@
 import { cpSync, existsSync, readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 
-const source = resolve(process.argv[2] ?? "../prenoms_france/exports");
+const source = resolve(process.argv[2] ?? "../M/prenoms_france/exports");
 const cible = resolve("public/data/prenoms");
 
-for (const fichier of ["metadata.json", "diversite.json", "ecart_regions.json", "series"]) {
+const attendus = [
+  "metadata.json",
+  "diversite.json",
+  "ecart_regions.json",
+  "cycles_de_vie.json",
+  "survie_apres_le_pic.json",
+  "series",
+];
+
+for (const fichier of attendus) {
   if (!existsSync(resolve(source, fichier))) {
     console.error(`Introuvable : ${resolve(source, fichier)}`);
     process.exit(1);

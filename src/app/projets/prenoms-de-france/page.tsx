@@ -11,24 +11,32 @@ import { Revele } from "@/components/mouvement";
 import { Recit, type EtapeRecit } from "@/components/recit";
 import { RecherchePrenom } from "@/components/recherche-prenom";
 import { SchemaPipelinePrenoms } from "@/components/schema-pipeline-prenoms";
-import { date, nombre, pourcent } from "@/lib/format";
+import { date, decimal, nombre, pourcent } from "@/lib/format";
 import {
   compterFichiersSeries,
+  lireCyclesDeVie,
   lireDiversite,
   lireEcartRegions,
   lireEffetAccents,
   lireMetadata,
   lireMixite,
   lirePaysage,
+  lireSurvie,
   lireUsages,
   type FichierSeries,
 } from "@/lib/prenoms";
-import { initiale as initialeSansAccent, sansAccents, type LigneDiversite, type Sexe } from "@/lib/prenoms-commun";
+import {
+  initiale as initialeSansAccent,
+  sansAccents,
+  type GroupeVitesse,
+  type LigneDiversite,
+  type Sexe,
+} from "@/lib/prenoms-commun";
 
 export const metadata: Metadata = {
   title: "Prénoms de France, 1900-2025",
   description:
-    "Pipeline Python, DuckDB et dbt sur le fichier des prénoms de l'INSEE : 126 ans de naissances, 40 tests de qualité, séries interactives.",
+    "Pipeline Python, DuckDB et dbt sur le fichier des prénoms de l'INSEE : 126 ans de naissances, 63 tests de qualité, séries interactives.",
 };
 
 const PRENOM_INITIAL = "STEVEN";
@@ -48,6 +56,27 @@ const BASCULES = ["CAMILLE", "ANDREA", "CHARLIE", "EDEN"];
 const EXEMPLE_ACCENTS = "LÉA";
 const ANNEE_RETOUR_ACCENTS = 2010;
 const DEBUT_EXEMPLE = 1980;
+
+// Cycles de vie : les courbes de survie s'arrêtent là où chaque groupe compte
+// encore assez de prénoms pour que l'estimation veuille dire quelque chose.
+const ANNEES_SURVIE = 40;
+const GROUPES_VITESSE: { groupe: GroupeVitesse; label: string; couleur: string }[] = [
+  { groupe: "lent", label: "Montée lente", couleur: "var(--serie-m)" },
+  { groupe: "moyen", label: "Montée moyenne", couleur: "var(--serie-neutre)" },
+  { groupe: "rapide", label: "Montée rapide", couleur: "var(--serie-f)" },
+];
+// Deux prénoms montés vite, deux montés lentement, pour donner à voir la courbe.
+const EXEMPLES_CYCLES = ["DYLAN", "JENNIFER", "CHANTAL", "MATTHIEU"];
+
+/**
+ * Une croissance annuelle dit peu de chose ; le temps qu'il faut pour doubler
+ * se visualise. Arrondi vers le bas (ou vers le haut) pour que la phrase
+ * « plus de n ans », « moins de n ans » reste vraie.
+ */
+function anneesPourDoubler(croissanceAnnuelle: number, sens: "bas" | "haut" = "bas"): number {
+  const annees = Math.log(2) / Math.log(1 + croissanceAnnuelle);
+  return sens === "bas" ? Math.floor(annees) : Math.ceil(annees);
+}
 
 // Naissances de 2020 : mesure faite pendant l'exploration (NOTES.md du dépôt).
 const NAISSANCES_2020_FICHIER = 677665;
@@ -128,6 +157,32 @@ export default function PagePrenoms() {
   const couvertureFin = { F: usages.couverture(derniere, "F"), M: usages.couverture(derniere, "M") };
   const ecartDebut = ecart[0];
   const ecartFin = ecart[ecart.length - 1];
+
+  // Cycles de vie des prénoms : courbes de survie et chiffres du dépôt, affichés tels quels.
+  const { cycles, resume: resumeCycles } = lireCyclesDeVie();
+  const survie = lireSurvie();
+  const groupeSurvie = (groupe: GroupeVitesse) => {
+    const g = survie.groupes.find((s) => s.groupe === groupe);
+    if (!g) throw new Error(`Pas de groupe de survie « ${groupe} »`);
+    return g;
+  };
+  const survieLent = groupeSurvie("lent");
+  const survieRapide = groupeSurvie("rapide");
+  // Effectifs encore suivis à la fin des courbes : la légende les annonce.
+  const restants = GROUPES_VITESSE.map(({ groupe }) => {
+    const point = survie.courbes[groupe].find(([annees]) => annees === ANNEES_SURVIE);
+    if (!point) throw new Error(`Courbe « ${groupe} » plus courte que ${ANNEES_SURVIE} ans`);
+    return point[2];
+  });
+  const aRisqueFin = { min: Math.min(...restants), max: Math.max(...restants) };
+  const cycleDe = (prenom: string) => {
+    const cycle = cycles.find((c) => c.prenom === prenom && c.duree_declin !== null);
+    if (!cycle) throw new Error(`Pas de cycle de vie terminé pour ${prenom}`);
+    return cycle;
+  };
+  const exemplesCycles = EXEMPLES_CYCLES.map(cycleDe).sort((a, b) => b.vitesse_adoption - a.vitesse_adoption);
+  // Les deux extrêmes de la liste, commentés sous le tableau.
+  const [plusRapide, plusLent] = [exemplesCycles[0], exemplesCycles[exemplesCycles.length - 1]];
 
   const etapesTop10: EtapeRecit[] = [
     {
@@ -420,7 +475,228 @@ export default function PagePrenoms() {
           </section>
 
           <section className="border-t border-trait py-24">
-            <Chapitre numero="L'histoire · 4" titre="Ce que le fichier ne dit pas">
+            <Chapitre numero="L'histoire · 4" titre="Ce qui monte vite redescend vite">
+              <p>
+                Tout le monde a en tête un prénom qui a envahi une génération, puis que plus personne n&apos;a donné. La
+                question est de savoir si la vitesse de la montée annonce la suite : un prénom qui s&apos;impose en quatre
+                ans se démode-t-il plus vite qu&apos;un prénom qui a mis vingt ans à s&apos;installer ?
+              </p>
+              <p>
+                Le fichier permet de trancher, parce qu&apos;il suit chaque prénom année par année depuis {premiere}. Pour
+                chacun, on repère l&apos;année de son sommet, la vitesse à laquelle il y est monté, puis l&apos;année où on
+                le donne dix fois moins qu&apos;à ce sommet. Disons qu&apos;il est alors oublié.
+              </p>
+            </Chapitre>
+            <Revele className="mt-14">
+              <GrandsChiffres
+                separateur="→"
+                chiffres={[
+                  { valeur: survieLent.mediane_survie, legende: "ans avant l'oubli, montée lente" },
+                  { valeur: survieRapide.mediane_survie, legende: "ans avant l'oubli, montée rapide" },
+                ]}
+              />
+              <p className="mt-6 max-w-2xl text-encre-2">
+                Le temps qu&apos;il faut pour que la moitié des prénoms du groupe soient dix fois moins donnés qu&apos;à
+                leur sommet. Les montées lentes, ce sont les prénoms qui mettent plus de {anneesPourDoubler(survieLent.vitesse_max)} ans
+                à doubler leur popularité ; les montées rapides, ceux qui y arrivent en moins de{" "}
+                {anneesPourDoubler(survieRapide.vitesse_min, "haut")} ans.
+              </p>
+            </Revele>
+            <div className="mt-16">
+              <Figure
+                numero="04"
+                source="mart_survie_prenoms_apres_le_pic"
+                titre="Les prénoms montés le plus vite sont les premiers à disparaître"
+                legende={
+                  <>
+                    Les trois courbes partent de 100 % : l&apos;année du sommet, aucun prénom n&apos;a encore été délaissé.
+                    Plus la courbe descend, plus les prénoms du groupe ont été oubliés. Une difficulté : un prénom qui a
+                    culminé il y a cinq ans n&apos;a pas encore eu le temps de se démoder. L&apos;écarter laisserait le
+                    passé décider seul, le compter comme vivant fausserait l&apos;autre sens ; il est donc suivi tant
+                    qu&apos;on l&apos;observe, puis retiré du calcul sans être compté comme oublié. C&apos;est la méthode
+                    des courbes de survie, celle qu&apos;on emploie en médecine quand l&apos;étude s&apos;arrête avant les
+                    patients. Ici, {nombre(resumeCycles.nombre_eligibles)} prénoms, dont{" "}
+                    {nombre(resumeCycles.nombre_censures)} dont l&apos;histoire n&apos;est pas finie. Les courbes
+                    s&apos;arrêtent à {ANNEES_SURVIE} ans, où il reste entre {nombre(aRisqueFin.min)} et{" "}
+                    {nombre(aRisqueFin.max)} prénoms par groupe.
+                  </>
+                }
+              >
+                <Courbes
+                  format="pourcent"
+                  hauteur={340}
+                  yMax={1}
+                  pasAnnees={10}
+                  libelleX="Années depuis le pic"
+                  uniteX="ans après le pic"
+                  description={`Part des prénoms encore au-dessus de 10 % de leur pic, par vitesse d'adoption, jusqu'à ${ANNEES_SURVIE} ans après le pic`}
+                  series={GROUPES_VITESSE.map(({ groupe, label, couleur }) => ({
+                    id: groupe,
+                    label,
+                    couleur,
+                    points: survie.courbes[groupe]
+                      .filter(([annees]) => annees <= ANNEES_SURVIE)
+                      .map(([annees, part]) => [annees, part] as [number, number]),
+                  }))}
+                />
+              </Figure>
+            </div>
+            <div className="mt-16">
+              <Mesures
+                source="mart_cycles_de_vie_prenoms · cycles terminés"
+                items={[
+                  {
+                    label: "Le temps de monter",
+                    valeur: resumeCycles.duree_montee_mediane,
+                    suffixe: " ans",
+                    detail: "d'un prénom encore rare jusqu'à son sommet",
+                  },
+                  {
+                    label: "Le temps de retomber",
+                    valeur: resumeCycles.duree_declin_mediane,
+                    suffixe: " ans",
+                    detail: "du sommet jusqu'à dix fois moins donné",
+                  },
+                  {
+                    label: "Retombent plus lentement qu'ils ne sont montés",
+                    valeur: resumeCycles.part_declin_plus_long,
+                    format: "pourcent",
+                    detail: "des prénoms dont l'histoire est finie",
+                  },
+                  {
+                    label: "Lien entre les deux durées",
+                    valeur: "Faible",
+                    detail: `${decimal(resumeCycles.correlation_montee_declin, 2)} sur une échelle de 0 à 1 : la montée ne dit presque rien de la chute`,
+                  },
+                ]}
+              />
+              <p className="mt-6 max-w-2xl text-encre-2">
+                Monter vite écourte la suite, mais une vie de prénom n&apos;est pas symétrique : il s&apos;impose en treize
+                ans et met dix-sept ans à s&apos;effacer. Et savoir combien de temps il a mis à monter ne dit pas combien
+                de temps il mettra à tomber.
+              </p>
+            </div>
+            <div className="mt-16">
+              <h3 className="label mb-4">Quatre prénoms, quatre trajectoires</h3>
+              <div className="overflow-x-auto">
+                <table className="tableau">
+                  <thead>
+                    <tr>
+                      <th scope="col">Prénom</th>
+                      <th scope="col" className="num">
+                        Sommet
+                      </th>
+                      <th scope="col" className="num">
+                        Rythme de la montée
+                      </th>
+                      <th scope="col" className="num">
+                        Temps de montée
+                      </th>
+                      <th scope="col" className="num">
+                        Temps de chute
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {exemplesCycles.map((c) => (
+                      <tr key={`${c.prenom}-${c.sexe}`}>
+                        <th scope="row" className="border-b-trait font-donnees text-xs text-encre-2">
+                          {c.prenom}
+                        </th>
+                        <td className="num">{c.annee_pic}</td>
+                        <td className="num">+{pourcent(c.vitesse_adoption, 0)} par an</td>
+                        <td className="num">{c.duree_montee} ans</td>
+                        <td className="num">{c.duree_declin} ans</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="mt-6 max-w-2xl text-encre-2">
+                {plusRapide.prenom} gagne {pourcent(plusRapide.vitesse_adoption, 0)} de popularité par an et atteint son
+                sommet en {plusRapide.duree_montee} ans ; {plusLent.prenom} avance de{" "}
+                {pourcent(plusLent.vitesse_adoption, 0)} par an et met {plusLent.duree_montee} ans. Ces quatre-là donnent
+                à voir, ils ne prouvent rien : un prénom pris isolément peut faire l&apos;inverse de son groupe.
+              </p>
+              <p className="mt-4 max-w-2xl text-encre-2">
+                Et le fichier montre un lien, pas une cause. Le résultat a d&apos;abord été établi par deux chercheurs,
+                Jonah Berger et Gaël Le Mens, sur ce même fichier arrêté en 2004 : les définitions employées ici sont les
+                leurs, rejouées sur l&apos;édition {derniere + 1}. Ils l&apos;expliquent par la méfiance envers ce qui
+                ressemble à une mode, mais ils le montrent en interrogeant de futurs parents, pas dans les registres de
+                naissances.
+              </p>
+            </div>
+            <div className="mt-16 border-t border-trait pt-8">
+              <h3 className="label mb-5">Méthode et sources</h3>
+              <dl className="grid max-w-4xl grid-cols-1 gap-x-10 gap-y-5 md:grid-cols-2">
+                {[
+                  {
+                    terme: "On compte des parts, pas des effectifs",
+                    texte: "Le nombre de naissances varie du simple au double en un siècle. Un prénom donné au même nombre d'enfants qu'en 1960 est aujourd'hui bien plus rare, rapporté aux naissances.",
+                  },
+                  {
+                    terme: "Trois groupes de même taille",
+                    texte: "Les prénoms sont rangés du plus lent au plus rapide, puis coupés en trois parts égales. Des seuils choisis à la main pourraient être placés après coup, là où ils arrangent la conclusion.",
+                  },
+                  {
+                    terme: "Des médianes, pas des moyennes",
+                    texte: "Quelques prénoms mettent un siècle à disparaître et tireraient une moyenne vers le haut. La médiane, elle, se lit sur la courbe : l'année où elle croise 50 %.",
+                  },
+                  {
+                    terme: "Les histoires inachevées comptent quand même",
+                    texte: "L'estimateur de Kaplan-Meier, celui des courbes de survie en médecine, suit un prénom tant qu'on l'observe puis le retire du calcul sans le compter comme oublié.",
+                  },
+                  {
+                    terme: "Vérifié à génération comparable",
+                    texte: "L'écart entre groupes a été recalculé sur les prénoms ayant culminé entre 1900 et 1970, 1970 et 1990, puis 1990 et 2005. Il s'y retrouve à chaque fois : il ne vient pas du seul fait que les prénoms récents montent plus vite.",
+                  },
+                  {
+                    terme: "Un chiffre de contrôle",
+                    texte: `La vitesse de montée moyenne mesurée ici est de ${pourcent(resumeCycles.vitesse_moyenne.F, 1)} pour les filles et ${pourcent(resumeCycles.vitesse_moyenne.M, 1)} pour les garçons ; l'article publié en annonce 19,5 % sur la même source arrêtée vingt ans plus tôt.`,
+                  },
+                ].map((m) => (
+                  <div key={m.terme}>
+                    <dt className="font-medium text-encre">{m.terme}</dt>
+                    <dd className="mt-1 text-encre-2">{m.texte}</dd>
+                  </div>
+                ))}
+              </dl>
+              <h3 className="label mt-10 mb-4">Références</h3>
+              <ul className="max-w-3xl space-y-3 text-encre-2">
+                <li>
+                  Berger, J. &amp; Le Mens, G. (2009). How adoption speed affects the abandonment of cultural tastes.{" "}
+                  <em>Proceedings of the National Academy of Sciences</em>, 106(20).{" "}
+                  <a className="lien" rel="noopener" href="https://www.pnas.org/doi/10.1073/pnas.0812647106">
+                    pnas.org
+                  </a>{" "}
+                  — définitions de la vitesse d&apos;adoption et de l&apos;abandon, et résultat reproduit ici.
+                </li>
+                <li>
+                  Kaplan, E. L. &amp; Meier, P. (1958). Nonparametric estimation from incomplete observations.{" "}
+                  <em>Journal of the American Statistical Association</em>, 53(282), 457-481. — l&apos;estimateur qui
+                  permet de tenir compte des histoires inachevées.
+                </li>
+                <li>
+                  INSEE, <em>Fichier des prénoms</em>, édition {derniere + 1}, naissances {premiere}-{derniere}.{" "}
+                  <a className="lien" rel="noopener" href="https://www.insee.fr/fr/statistiques/8595130">
+                    insee.fr
+                  </a>{" "}
+                  — source unique de la page, avec ses règles de diffusion.
+                </li>
+              </ul>
+              <p className="mt-6 max-w-3xl text-encre-3">
+                Le détail des définitions, des limites et des travaux qui cadrent la question — de la dérive culturelle de
+                Boyd et Richerson aux mesures de sélection de Newberry et Plotkin — est dans{" "}
+                <a className="lien" rel="noopener" href={`${DEPOT}/blob/main/docs/methodes_et_sources.md`}>
+                  méthodes et sources
+                </a>
+                , dans le dépôt.
+              </p>
+            </div>
+          </section>
+
+          <section className="border-t border-trait py-24">
+            <Chapitre numero="L'histoire · 5" titre="Ce que le fichier ne dit pas">
               <p>
                 Un prénom trop rare n&apos;est pas publié, et aucune ligne ne regroupe les prénoms écartés. Une somme de
                 naissances n&apos;est donc pas un total de naissances.
@@ -474,7 +750,7 @@ export default function PagePrenoms() {
           </section>
 
           <section className="border-t border-trait py-24">
-            <Chapitre numero="L'histoire · 5" titre="Quand l'INSEE change ses accents">
+            <Chapitre numero="L'histoire · 6" titre="Quand l'INSEE change ses accents">
               <p>
                 Le fichier compte chaque orthographe à part. Or la saisie des accents a changé deux fois : en 1999, beaucoup
                 disparaissent ; en 2010-2012, ils reviennent. Des naissances passent alors d&apos;une orthographe à l&apos;autre
@@ -749,6 +1025,14 @@ export default function PagePrenoms() {
                           6594840,
                         ],
                         ["marts", "mart_diversite_prenoms_par_annee", "table", "année, sexe", 252],
+                        ["marts", "mart_cycles_de_vie_prenoms", "table", "prénom, sexe", 6437],
+                        [
+                          "marts",
+                          "mart_survie_prenoms_apres_le_pic",
+                          "table",
+                          "groupe de vitesse, années depuis le pic",
+                          251,
+                        ],
                         ["marts", "mart_ecart_regions_france", "table", "année", 126],
                       ].map(([couche, objet, type, grain, lignes]) => (
                         <tr key={objet as string}>
@@ -769,9 +1053,9 @@ export default function PagePrenoms() {
                 </p>
               </Depliable>
 
-              <Depliable id="qualite" numero="04" titre="La qualité" resume="40 tests dbt, chacun vu en échec au moins une fois">
+              <Depliable id="qualite" numero="04" titre="La qualité" resume="63 tests dbt, chacun vu en échec au moins une fois">
                 <p className="max-w-2xl">
-                  28 tests génériques (<code>not_null</code>, <code>unique</code>, <code>accepted_values</code>), 11 tests
+                  47 tests génériques (<code>not_null</code>, <code>unique</code>, <code>accepted_values</code>), 15 tests
                   singuliers bloquants et 1 avertissement. Chaque particularité découverte pendant l&apos;exploration est devenue
                   un test singulier, et chacun a été lancé une fois sur des données volontairement faussées : un test mal écrit
                   peut passer à tous les coups.
@@ -806,6 +1090,22 @@ export default function PagePrenoms() {
                         ],
                         ["Les parts d'une année et d'un sexe somment à 1", "assert_parts_somment_a_1", "bloquant"],
                         ["Indicateurs de diversité cohérents entre eux", "assert_diversite_coherente", "bloquant"],
+                        [
+                          "Jalons d'un cycle de vie dans l'ordre : entrée, pic, abandon",
+                          "assert_cycles_jalons_ordonnes",
+                          "bloquant",
+                        ],
+                        ["Un seul cycle de vie par prénom et par sexe", "assert_cycles_grain_unique", "bloquant"],
+                        [
+                          "Courbe de survie entre 0 et 1, jamais croissante",
+                          "assert_survie_decroissante",
+                          "bloquant",
+                        ],
+                        [
+                          "Les trois groupes de vitesse couvrent exactement les prénoms étudiés",
+                          "assert_survie_couvre_les_cycles",
+                          "bloquant",
+                        ],
                         [
                           "Écart régions / France sous 15 % (mesuré : 0,7 % à 11,6 %)",
                           "assert_regions_coherentes_avec_france",

@@ -105,7 +105,8 @@ export function Chapitre({ numero, titre, children }: { numero: string; titre: s
     <Revele className="max-w-3xl">
       <p className="label text-accent">{numero}</p>
       <h2 className="mt-3 font-texte text-4xl leading-[1.02] font-medium tracking-tight sm:text-6xl">{titre}</h2>
-      {children && <div className="mt-6 text-xl leading-snug text-encre-2">{children}</div>}
+      {/* space-y : sans effet sur un chapitre d'un seul paragraphe, sépare les suivants. */}
+      {children && <div className="mt-6 space-y-4 text-xl leading-snug text-encre-2">{children}</div>}
     </Revele>
   );
 }
